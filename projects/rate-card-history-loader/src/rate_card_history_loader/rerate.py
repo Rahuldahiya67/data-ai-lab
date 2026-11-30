@@ -20,6 +20,7 @@ from pathlib import Path
 import duckdb
 
 from .lookup import RateVersion
+from .validation import CURRENCY_RE
 
 STATUSES = ("ok", "overbilled", "underbilled", "no_rate", "currency_mismatch")
 
@@ -136,9 +137,13 @@ def _number(row: dict, name: str) -> float:
 def parse_invoice(row: dict) -> Invoice:
     invoice_id = (row.get("invoice_id") or "").strip()
     lane_id = (row.get("lane_id") or "").strip()
-    currency = (row.get("currency") or "").strip()
+    # Rate cards store upper-case ISO codes; an invoice written "inr" is the
+    # same currency, not a mismatch.
+    currency = (row.get("currency") or "").strip().upper()
     if not invoice_id or not lane_id or not currency:
         raise InvalidInvoice("invoice_id, lane_id and currency are required")
+    if not CURRENCY_RE.match(currency):
+        raise InvalidInvoice(f"currency must be a 3-letter ISO code, got {row.get('currency')!r}")
     raw_ts = (row.get("ship_ts") or "").strip()
     try:
         ship_ts = datetime.fromisoformat(raw_ts)
