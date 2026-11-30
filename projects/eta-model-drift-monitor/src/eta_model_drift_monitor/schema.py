@@ -34,6 +34,11 @@ LIMITS = {
     "actual_hours": (0.1, 24.0 * 14),
 }
 
+# Per-vehicle distance ceilings. A metres feed multiplies distance by 1,000,
+# so a 3 km bike trip arrives as 3,000 km: inside the global range above but
+# far beyond anything a bike does. Unknown vehicle types use the global range.
+MAX_DISTANCE_KM_BY_VEHICLE = {"bike": 150.0, "van": 1500.0, "truck": 5000.0}
+
 
 class SchemaError(ValueError):
     """The batch as a whole is unusable (for example, a column is missing)."""
@@ -65,6 +70,9 @@ def _reason_for(row: pd.Series) -> str | None:
     for col in CATEGORICAL_FEATURES:
         if pd.isna(row[col]) or str(row[col]).strip() == "":
             return f"{col} is missing"
+    vehicle_max = MAX_DISTANCE_KM_BY_VEHICLE.get(row["vehicle_type"])
+    if vehicle_max is not None and row["distance_km"] > vehicle_max:
+        return f"distance_km={row['distance_km']:g} above the {row['vehicle_type']} limit of {vehicle_max:g}"
     label = row.get(LABEL)
     if label is not None and not pd.isna(label):
         lo, hi = LIMITS[LABEL]

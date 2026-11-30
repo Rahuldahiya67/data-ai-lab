@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -84,3 +86,33 @@ def test_validate_does_not_modify_input():
     df = pd.DataFrame([_row(region=" North ")])
     validate(df)
     assert df.loc[0, "region"] == " North "
+
+
+def _one(vehicle: str, km: float) -> pd.DataFrame:
+    return pd.DataFrame(
+        [{"shipment_id": "S1", "week": 1, "distance_km": km, "stops": 2, "dispatch_hour": 9,
+          "region": "east", "vehicle_type": vehicle, "actual_hours": 5.0}]
+    )
+
+
+def test_metres_feed_bike_row_is_rejected_by_vehicle_limit():
+    result = validate(_one("bike", 3200.0))
+    assert len(result.valid) == 0
+    assert "bike limit" in result.rejected.loc[0, "reason"]
+
+
+@pytest.mark.parametrize("vehicle,km", [("bike", 40.0), ("van", 900.0), ("truck", 4000.0)])
+def test_distances_within_vehicle_limit_pass(vehicle, km):
+    assert len(validate(_one(vehicle, km)).valid) == 1
+
+
+def test_unknown_vehicle_uses_global_distance_limit():
+    assert len(validate(_one("drone", 3200.0)).valid) == 1
+    assert len(validate(_one("drone", 6000.0)).rejected) == 1
+
+
+def test_sample_data_rejects_every_metres_feed_row():
+    df = pd.read_csv(Path(__file__).resolve().parents[1] / "data" / "shipments.csv")
+    valid = validate(df).valid
+    bikes = valid[valid["vehicle_type"] == "bike"]
+    assert bikes["distance_km"].max() <= 150.0
