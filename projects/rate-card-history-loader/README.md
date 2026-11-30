@@ -115,7 +115,7 @@ INR billed with no contracted rate: 44082.84
 
 The invoice generator plants two kinds of error: billing at the rate valid on the invoice date instead of the ship date (`stale_rate`, which shows up as over- or underbilling depending on the direction of the rate change), and billing a lane that had been withdrawn (`no_contract`). The report finds every planted error and flags nothing else; `test_report_finds_every_planted_billing_error_in_the_synthetic_data` checks this against the generator's ground truth, which the report itself never reads.
 
-Tests: 89 passed. The end-to-end tests load the full shuffled, duplicated and replayed stream and compare the dimension with the true history: current rates match the true final state, more than 1,000 point-in-time lookups match, no lane has overlapping or zero-length versions, and the replay is a no-op.
+Tests: 96 passed. The end-to-end tests load the full shuffled, duplicated and replayed stream and compare the dimension with the true history: current rates match the true final state, more than 1,000 point-in-time lookups match, no lane has overlapping or zero-length versions, and the replay is a no-op.
 
 ## Design decisions
 
