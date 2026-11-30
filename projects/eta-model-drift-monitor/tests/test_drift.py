@@ -119,3 +119,37 @@ def test_prediction_drift_flags_shifted_predictions():
     shifted = prediction_drift(ref, rng.lognormal(2.0, 0.5, 4000))
     assert shifted.status == "alert"
     assert shifted.feature == "predicted_hours"
+
+
+def _ref_frame(n: int = 400) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    return pd.DataFrame(
+        {
+            "distance_km": rng.lognormal(3, 0.5, n),
+            "stops": rng.integers(1, 10, n),
+            "dispatch_hour": rng.integers(6, 22, n),
+            "region": rng.choice(["north", "south"], n),
+            "vehicle_type": rng.choice(["bike", "van"], n),
+        }
+    )
+
+
+def test_blank_column_is_reported_as_no_data_and_others_still_scored():
+    ref = _ref_frame()
+    cur = ref.copy()
+    cur["distance_km"] = np.nan
+    report = {d.feature: d for d in feature_drift(ref, cur)}
+    assert report["distance_km"].status == "no_data"
+    assert np.isnan(report["distance_km"].psi)
+    assert report["stops"].status == "ok"
+    assert report["region"].status == "ok"
+
+
+def test_empty_batch_gives_no_data_for_every_feature():
+    ref = _ref_frame()
+    report = feature_drift(ref, ref.iloc[0:0])
+    assert [d.status for d in report] == ["no_data"] * 5
+
+
+def test_status_for_nan_is_no_data():
+    assert status_for(float("nan")) == "no_data"

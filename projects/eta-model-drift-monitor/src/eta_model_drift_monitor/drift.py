@@ -31,6 +31,8 @@ ALERT_PSI = 0.25
 
 
 def status_for(psi: float, warn: float = WARN_PSI, alert: float = ALERT_PSI) -> str:
+    if np.isnan(psi):
+        return "no_data"
     if psi >= alert:
         return "alert"
     if psi >= warn:
@@ -100,15 +102,27 @@ def feature_drift(
     categorical: tuple[str, ...] = CATEGORICAL_FEATURES,
     bins: int = 10,
 ) -> list[FeatureDrift]:
-    """PSI and supporting shares for every feature, in a fixed order."""
+    """PSI and supporting shares for every feature, in a fixed order.
+
+    A feature with no usable values in the current batch (a blank column, or
+    an empty batch) is reported with PSI NaN and status ``no_data`` instead of
+    stopping the report for every other feature.
+    """
     report: list[FeatureDrift] = []
+    nan = float("nan")
     for col in numeric:
+        if col not in current.columns or pd.to_numeric(current[col], errors="coerce").dropna().empty:
+            report.append(FeatureDrift(col, nan, "no_data", 0.0, 0.0))
+            continue
         psi = psi_numeric(reference[col], current[col], bins)
         lo, hi = reference[col].min(), reference[col].max()
         cur = current[col].dropna()
         out = float(((cur < lo) | (cur > hi)).mean()) if len(cur) else 0.0
         report.append(FeatureDrift(col, psi, status_for(psi), 0.0, out))
     for col in categorical:
+        if col not in current.columns or current[col].dropna().empty:
+            report.append(FeatureDrift(col, nan, "no_data", 0.0, 0.0))
+            continue
         psi = psi_categorical(reference[col], current[col])
         known = set(reference[col].dropna().astype(str))
         cur = current[col].dropna().astype(str)
