@@ -9,6 +9,9 @@ description = "Weekly monitor for a delivery ETA model: input drift, prediction 
 requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "pandas>=2.0"]
 
+[project.scripts]
+eta-drift-monitor = "eta_model_drift_monitor.cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest>=7.4"]
 
