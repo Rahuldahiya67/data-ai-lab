@@ -9,11 +9,18 @@ segment's error in the reference period.
 A regional problem is easy to miss overall: if one region in five gets 35 %
 slower, the overall error moves much less than that region's error. That is
 why every segment is compared with its own baseline.
+
+Error in hours also grows with trip length, so a week with more long truck
+trips has a higher MAE even when the model is exactly as good as before.
+With ``mix_by="vehicle_type"`` the baseline is re-weighted to the current
+week's vehicle mix: the reference MAE of each vehicle type, weighted by that
+type's share of the current rows. A mix shift then moves the baseline along
+with the error, and only a real loss of accuracy moves the ratio.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pandas as pd
@@ -23,6 +30,7 @@ from .schema import LABEL
 WARN_RATIO = 1.25  # current MAE / reference MAE
 ALERT_RATIO = 1.5
 MIN_ROWS = 30  # fewer labelled rows than this: not enough evidence
+MIN_MIX_ROWS = 10  # reference rows needed before a mix group gets its own MAE
 
 
 @dataclass(frozen=True)
@@ -40,6 +48,7 @@ class SegmentPerformance:
     reference: ErrorStats | None
     mae_ratio: float | None
     status: str  # "ok" | "warn" | "alert" | "insufficient"
+    baseline_mae: float | None = None  # reference MAE the ratio used (mix-adjusted if requested)
 
 
 def error_stats(predicted: np.ndarray, actual: np.ndarray) -> ErrorStats:
@@ -83,27 +92,44 @@ def segment_performance(
     by: str = "region",
     prediction_col: str = "predicted_hours",
     min_rows: int = MIN_ROWS,
+    mix_by: str | None = None,
 ) -> list[SegmentPerformance]:
     """Overall row first, then one row per segment value seen in either period."""
+    needed = [prediction_col, LABEL, by] + ([mix_by] if mix_by else [])
     for name, df in (("reference", reference), ("current", current)):
-        missing = [c for c in (prediction_col, LABEL, by) if c not in df.columns]
+        missing = [c for c in needed if c not in df.columns]
         if missing:
             raise ValueError(f"{name} frame is missing columns: {', '.join(missing)}")
 
     def stats(df: pd.DataFrame) -> ErrorStats:
         return error_stats(df[prediction_col].to_numpy(), df[LABEL].to_numpy())
 
-    out: list[SegmentPerformance] = []
-    ref_all, cur_all = stats(reference), stats(current)
-    ratio, status = _status(cur_all, ref_all, min_rows)
-    out.append(SegmentPerformance("overall", cur_all, ref_all, ratio, status))
+    def baseline(ref_df: pd.DataFrame, cur_df: pd.DataFrame, ref_stats: ErrorStats) -> ErrorStats:
+        if not mix_by or ref_stats.rows == 0:
+            return ref_stats
+        cur_labelled = cur_df[cur_df[LABEL].notna() & cur_df[prediction_col].notna()]
+        if cur_labelled.empty:
+            return ref_stats
+        shares = cur_labelled[mix_by].astype(str).value_counts(normalize=True)
+        adjusted = 0.0
+        for group, share in shares.items():
+            group_stats = stats(ref_df[ref_df[mix_by].astype(str) == group])
+            # A group the reference barely saw keeps the segment's overall MAE.
+            adjusted += share * (group_stats.mae if group_stats.rows >= MIN_MIX_ROWS else ref_stats.mae)
+        return replace(ref_stats, mae=float(adjusted))
+
+    def row(segment: str, ref_df: pd.DataFrame | None, cur_df: pd.DataFrame) -> SegmentPerformance:
+        cur_stats = stats(cur_df)
+        ref_stats = stats(ref_df) if ref_df is not None and len(ref_df) else None
+        base = baseline(ref_df, cur_df, ref_stats) if ref_stats is not None else None
+        ratio, status = _status(cur_stats, base, min_rows)
+        return SegmentPerformance(segment, cur_stats, ref_stats, ratio, status, base.mae if base else None)
+
+    out: list[SegmentPerformance] = [row("overall", reference, current)]
 
     values = sorted(set(reference[by].dropna().astype(str)) | set(current[by].dropna().astype(str)))
     for value in values:
         ref_seg = reference[reference[by].astype(str) == value]
         cur_seg = current[current[by].astype(str) == value]
-        ref_stats = stats(ref_seg) if len(ref_seg) else None
-        cur_stats = stats(cur_seg)
-        ratio, status = _status(cur_stats, ref_stats, min_rows)
-        out.append(SegmentPerformance(f"{by}={value}", cur_stats, ref_stats, ratio, status))
+        out.append(row(f"{by}={value}", ref_seg, cur_seg))
     return out

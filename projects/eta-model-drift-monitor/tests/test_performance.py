@@ -109,3 +109,47 @@ def test_error_on_a_perfect_baseline_is_an_alert():
     perfect = ErrorStats(rows=100, mae=0.0, bias=0.0, p90_abs_error=0.0)
     worse = ErrorStats(rows=100, mae=0.5, bias=0.0, p90_abs_error=1.0)
     assert _status(worse, perfect, 30)[1] == "alert"
+
+
+def _mix_frame(n_bike: int, n_truck: int, truck_error: float = 4.0) -> pd.DataFrame:
+    """Bikes miss by 0.5 h and trucks by ``truck_error`` h, in one region."""
+    rows = [("bike", 2.0, 2.5)] * n_bike + [("truck", 10.0, 10.0 + truck_error)] * n_truck
+    return pd.DataFrame(
+        {
+            "vehicle_type": [r[0] for r in rows],
+            "actual_hours": [r[1] for r in rows],
+            "predicted_hours": [r[2] for r in rows],
+            "region": "north",
+        }
+    )
+
+
+def test_mix_shift_alone_is_not_an_alert_with_mix_adjusted_baseline():
+    reference = _mix_frame(n_bike=180, n_truck=20)
+    current = _mix_frame(n_bike=60, n_truck=140)  # same errors per vehicle, more trucks
+    plain = segment_performance(reference, current)[0]
+    adjusted = segment_performance(reference, current, mix_by="vehicle_type")[0]
+    assert plain.status == "alert"
+    assert adjusted.status == "ok"
+    assert adjusted.mae_ratio == pytest.approx(1.0)
+    assert adjusted.baseline_mae == pytest.approx(0.3 * 0.5 + 0.7 * 4.0)
+
+
+def test_mix_adjusted_baseline_still_alerts_on_real_degradation():
+    reference = _mix_frame(n_bike=180, n_truck=20)
+    current = _mix_frame(n_bike=60, n_truck=140, truck_error=8.0)
+    adjusted = segment_performance(reference, current, mix_by="vehicle_type")[0]
+    assert adjusted.status == "alert"
+
+
+def test_mix_group_missing_from_reference_uses_segment_mae():
+    reference = _mix_frame(n_bike=200, n_truck=0)
+    current = _mix_frame(n_bike=100, n_truck=100)
+    adjusted = segment_performance(reference, current, mix_by="vehicle_type")[0]
+    assert adjusted.baseline_mae == pytest.approx(0.5)
+
+
+def test_mix_by_column_must_exist():
+    frame = _mix_frame(50, 50).drop(columns="vehicle_type")
+    with pytest.raises(ValueError, match="vehicle_type"):
+        segment_performance(frame, frame, mix_by="vehicle_type")
