@@ -4,7 +4,7 @@ import pytest
 
 from eta_model_drift_monitor.generator import GeneratorConfig, generate
 from eta_model_drift_monitor.model import EtaModel
-from eta_model_drift_monitor.performance import error_stats, segment_performance
+from eta_model_drift_monitor.performance import ErrorStats, _status, error_stats, segment_performance
 from eta_model_drift_monitor.schema import validate
 
 
@@ -86,3 +86,26 @@ def test_missing_prediction_column_is_reported(scored):
     by_week, ref = scored
     with pytest.raises(ValueError, match="current frame is missing columns: predicted_hours"):
         segment_performance(ref, by_week[10].drop(columns=["predicted_hours"]))
+
+
+def test_nan_predictions_are_excluded_from_error_stats():
+    stats = error_stats(np.array([1.0, np.nan, 3.0]), np.array([2.0, 2.0, 2.0]))
+    assert stats.rows == 2
+    assert stats.mae == pytest.approx(1.0)
+
+
+def test_nan_mae_is_insufficient_not_ok():
+    ok = ErrorStats(rows=100, mae=1.0, bias=0.0, p90_abs_error=2.0)
+    broken = ErrorStats(rows=100, mae=float("nan"), bias=float("nan"), p90_abs_error=float("nan"))
+    assert _status(broken, ok, 30) == (None, "insufficient")
+
+
+def test_zero_reference_and_zero_current_error_is_ok():
+    perfect = ErrorStats(rows=100, mae=0.0, bias=0.0, p90_abs_error=0.0)
+    assert _status(perfect, perfect, 30) == (1.0, "ok")
+
+
+def test_error_on_a_perfect_baseline_is_an_alert():
+    perfect = ErrorStats(rows=100, mae=0.0, bias=0.0, p90_abs_error=0.0)
+    worse = ErrorStats(rows=100, mae=0.5, bias=0.0, p90_abs_error=1.0)
+    assert _status(worse, perfect, 30)[1] == "alert"

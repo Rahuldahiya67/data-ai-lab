@@ -47,7 +47,9 @@ def error_stats(predicted: np.ndarray, actual: np.ndarray) -> ErrorStats:
     actual = np.asarray(actual, dtype=float)
     if predicted.shape != actual.shape:
         raise ValueError(f"predicted and actual have different shapes: {predicted.shape} vs {actual.shape}")
-    keep = ~np.isnan(actual)
+    # A row without an actual is not scored yet; a row without a prediction
+    # cannot be scored at all. Either way it must not turn the MAE into NaN.
+    keep = ~np.isnan(actual) & ~np.isnan(predicted)
     err = predicted[keep] - actual[keep]
     if err.size == 0:
         return ErrorStats(0, float("nan"), float("nan"), float("nan"))
@@ -62,7 +64,12 @@ def error_stats(predicted: np.ndarray, actual: np.ndarray) -> ErrorStats:
 def _status(current: ErrorStats, reference: ErrorStats | None, min_rows: int) -> tuple[float | None, str]:
     if reference is None or reference.rows < min_rows or current.rows < min_rows:
         return None, "insufficient"
-    ratio = current.mae / reference.mae if reference.mae > 0 else float("inf")
+    if np.isnan(current.mae) or np.isnan(reference.mae):
+        return None, "insufficient"
+    if reference.mae > 0:
+        ratio = current.mae / reference.mae
+    else:
+        ratio = 1.0 if current.mae == 0 else float("inf")
     if ratio >= ALERT_RATIO:
         return ratio, "alert"
     if ratio >= WARN_RATIO:
