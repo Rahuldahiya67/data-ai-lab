@@ -177,3 +177,23 @@ def test_totals_are_kept_per_currency(loader):
 def test_single_currency_totals_are_zero_for_an_empty_report(priced):
     report = rerate(priced, [])
     assert report.overbilled_total == 0.0 and report.totals_by_currency() == {}
+
+
+def _invoice_row(currency: str) -> dict:
+    return {"invoice_id": "INV-1", "lane_id": "L1", "ship_ts": "2026-01-05T10:00:00",
+            "weight_kg": "120", "billed_amount": "900", "currency": currency}
+
+
+@pytest.mark.parametrize("raw", ["inr", " Inr ", "INR"])
+def test_invoice_currency_is_normalised_to_upper_case(raw):
+    from rate_card_history_loader.rerate import parse_invoice
+
+    assert parse_invoice(_invoice_row(raw)).currency == "INR"
+
+
+@pytest.mark.parametrize("raw", ["RS", "RUPEE", "IN1", "₹"])
+def test_invoice_currency_must_be_an_iso_code(raw):
+    from rate_card_history_loader.rerate import InvalidInvoice, parse_invoice
+
+    with pytest.raises(InvalidInvoice, match="3-letter ISO code"):
+        parse_invoice(_invoice_row(raw))
